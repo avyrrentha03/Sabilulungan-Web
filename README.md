@@ -39,6 +39,8 @@ sabilulungan/
 Login & verifikasi akun · katalog · desain custom · pemesanan · status pesanan · kelola pesanan · desain & revisi · pemantauan produksi · detail motif · update produksi · laporan cetak.
 
 ## Tim
-- [Nama Mahasiswa 1] ([NPM])
-- [Nama Mahasiswa 2] ([NPM])
-- [Nama Mahasiswa 3] ([NPM])
+Luthfiyyah Rama Sausan - 257006111177
+Raisya Zahra Salsabila - 257006111179
+Renata Putri - 257006111181
+Salsa Billa Setiawan Putri - 257006111183
+Nita Rismayani - 257006111185
