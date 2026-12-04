@@ -1,7 +1,15 @@
 <?php
 session_start();
 $cfg=require file_exists(__DIR__.'/config.php')?__DIR__.'/config.php':__DIR__.'/config.sample.php';
-$db=new mysqli($cfg['host'],$cfg['user'],$cfg['pass'],$cfg['db']);$db->set_charset('utf8mb4');
+$db=mysqli_init();
+$port=(int)($cfg['port']??3306);
+if($cfg['host']!=='localhost'){
+  mysqli_ssl_set($db,null,null,__DIR__.'/../isrgrootx1.pem',null,null);
+  mysqli_real_connect($db,$cfg['host'],$cfg['user'],$cfg['pass'],$cfg['db'],$port,null,MYSQLI_CLIENT_SSL);
+}else{
+  mysqli_real_connect($db,$cfg['host'],$cfg['user'],$cfg['pass'],$cfg['db'],$port);
+}
+$db->set_charset('utf8mb4');
 const S=['Menunggu Konfirmasi','Desain','Produksi','Selesai','Dibatalkan'];
 const T=['Persiapan Benang','Pewarnaan','Penenunan','Finishing','Selesai'];
 function q($s,$p=[]){global $db;$st=$db->prepare($s);if($p)$st->bind_param(str_repeat('s',count($p)),...$p);$st->execute();$r=$st->get_result();return $r?$r->fetch_all(MYSQLI_ASSOC):[];}
