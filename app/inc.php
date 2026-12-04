@@ -4,10 +4,11 @@ $cfg=require file_exists(__DIR__.'/config.php')?__DIR__.'/config.php':__DIR__.'/
 $db=mysqli_init();
 $port=(int)($cfg['port']??3306);
 if($cfg['host']!=='localhost'){
-  mysqli_ssl_set($db,null,null,__DIR__.'/../isrgrootx1.pem',null,null);
-  mysqli_real_connect($db,$cfg['host'],$cfg['user'],$cfg['pass'],$cfg['db'],$port,null,MYSQLI_CLIENT_SSL);
+    $ca = file_exists(__DIR__.'/../isrgrootx1.pem') ? __DIR__.'/../isrgrootx1.pem' : '/etc/ssl/certs/ca-certificates.crt';
+    mysqli_ssl_set($db,null,null,$ca,null,null);
+    mysqli_real_connect($db,$cfg['host'],$cfg['user'],$cfg['pass'],$cfg['db'],$port,null,MYSQLI_CLIENT_SSL);
 }else{
-  mysqli_real_connect($db,$cfg['host'],$cfg['user'],$cfg['pass'],$cfg['db'],$port);
+    mysqli_real_connect($db,$cfg['host'],$cfg['user'],$cfg['pass'],$cfg['db'],$port);
 }
 $db->set_charset('utf8mb4');
 const S=['Menunggu Konfirmasi','Desain','Produksi','Selesai','Dibatalkan'];
