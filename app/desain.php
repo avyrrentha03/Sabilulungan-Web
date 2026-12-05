@@ -1,18 +1,3 @@
-<?php require 'inc.php';need('pengelola');$id=(int)($_GET['id']??$_POST['id']??0);
-if($_POST){if(isset($_POST['unggah'])){$n=up('file');
-  if(!$n)flash('Format atau ukuran file tidak sesuai (JPG/PNG/PDF, maks 2 MB)','danger');
-  else{q("UPDATE desain SET nama_file=?,tgl_unggah=NOW(),id_pengelola=?,keterangan=?,status_desain='Final' WHERE id_desain=?",[$n,$_SESSION['u']['id_pengguna'],trim($_POST['ket']),$id]);flash('Desain berhasil diunggah');}}
- else{$c=trim($_POST['catatan']);if($c==='')flash('Catatan revisi wajib diisi','danger');else{q("INSERT INTO revisi_desain(id_desain,catatan_revisi) VALUES(?,?)",[$id,$c]);q("UPDATE desain SET status_desain='Revisi' WHERE id_desain=?",[$id]);flash('Revisi desain tercatat');}}
- go("desain.php?id=$id");}
-top('Desain dan Revisi');
-if($id){$d=q("SELECT d.*,u.nama FROM desain d JOIN pengguna u ON u.id_pengguna=d.id_pembeli WHERE id_desain=?",[$id])[0]??null;if($d){$rv=q("SELECT * FROM revisi_desain WHERE id_desain=? ORDER BY tgl_revisi DESC",[$id]);?>
-<div class=card2><h6>Desain #<?=$id?> — <?=h($d['nama'])?> <span class="st info"><?=h($d['status_desain'])?></span></h6><p><?=h($d['deskripsi_motif'])?><br>Warna: <?=h($d['warna'])?> | Ukuran: <?=h($d['ukuran'])?><br>Referensi: <a href="uploads/<?=h($d['gambar_referensi'])?>" target=_blank>lihat</a><?=$d['nama_file']?" | Desain: <a href='uploads/".h($d['nama_file'])."' target=_blank>lihat</a>":''?></p></div>
-<div class=row><div class=col-md-6><div class=card2><h6>Unggah Desain</h6><form method=post enctype=multipart/form-data><input type=hidden name=id value=<?=$id?>><input type=file name=file class="form-control mb-2"><input name=ket class="form-control mb-2" placeholder="Keterangan"><button name=unggah value=1 class="btn btn-g">Simpan</button></form></div></div>
-<div class=col-md-6><div class=card2><h6>Catat Revisi</h6><form method=post><input type=hidden name=id value=<?=$id?>><textarea name=catatan class="form-control mb-2"></textarea><button name=revisi value=1 class="btn btn-g">Simpan</button></form></div></div></div>
-<div class=card2><h6>Riwayat Revisi</h6><?php if(!$rv)echo "<small class=text-muted>Belum ada revisi.</small>";foreach($rv as $x)echo "<p class=mb-1><small class=text-muted>".h($x['tgl_revisi'])."</small> ".h($x['catatan_revisi'])."</p>"?></div><a href=desain.php>← Kembali</a><?php bot();exit;}}
-$r=q("SELECT d.*,u.nama,p.status_pesanan FROM desain d JOIN pengguna u ON u.id_pengguna=d.id_pembeli LEFT JOIN pesanan p ON p.id_pesanan=d.id_pesanan ORDER BY d.id_desain DESC");?>
-<div class=card2><div class=table-responsive><table class="table align-middle"><tr><th>ID</th><th>Pembeli</th><th>Motif</th><th>Pesanan</th><th>Status Desain</th><th></th></tr><?php foreach($r as $x)echo "<tr><td>{$x['id_desain']}</td><td>".h($x['nama'])."</td><td>".h(mb_strimwidth($x['deskripsi_motif'],0,40,'…'))."</td><td>".($x['id_pesanan']?no($x['id_pesanan']):'—')."</td><td>".h($x['status_desain'])."</td><td><a href='?id={$x['id_desain']}'>Kelola</a></td></tr>";if(!$r)echo "<tr><td colspan=6>Belum ada desain custom</td></tr>"?></table></div></div><?php bot();
-
 <?php require 'inc.php';need(['pengelola','desain']);$id=(int)($_GET['id']??$_POST['id']??0);
 if($_POST){if(isset($_POST['unggah'])){$n=up('file');
   if(!$n)flash('Format atau ukuran file tidak sesuai (JPG/PNG/PDF, maks 2 MB)','danger');
