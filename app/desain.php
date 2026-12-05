@@ -1,4 +1,4 @@
-<?php require 'inc.php';need(['pengelola','desain']);$id=(int)($_GET['id']??$_POST['id']??0);
+<?php require 'inc.php';need('pengelola');$id=(int)($_GET['id']??$_POST['id']??0);
 if($_POST){if(isset($_POST['unggah'])){$n=up('file');
   if(!$n)flash('Format atau ukuran file tidak sesuai (JPG/PNG/PDF, maks 2 MB)','danger');
   else{q("UPDATE desain SET nama_file=?,tgl_unggah=NOW(),id_pengelola=?,keterangan=?,status_desain='Final' WHERE id_desain=?",[$n,$_SESSION['u']['id_pengguna'],trim($_POST['ket']),$id]);flash('Desain berhasil diunggah');}}
