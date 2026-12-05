@@ -1,13 +1,13 @@
+<?php
+require_once __DIR__ . '/inc.php';
 
-<?php require 'inc.php';
-
-if(!empty($_SESSION['u']))
-go([
-    'pengelola'=>'dashboard.php',
-    'pengrajin'=>'produksi.php',
-    'pembeli'=>'katalog.php'
-][$_SESSION['u']['role']] ?? 'index.php');
-
+if (!empty($_SESSION['u'])) {
+    go([
+        'pengelola' => 'dashboard.php',
+        'pengrajin' => 'produksi.php',
+        'pembeli' => 'katalog.php'
+    ][$_SESSION['u']['role']] ?? 'index.php');
+}
 ?>
 <!doctype html>
 <html lang=id>
