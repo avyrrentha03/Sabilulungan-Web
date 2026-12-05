@@ -1,7 +1,8 @@
-
 <?php
 ob_start();
-
+if (headers_sent($file, $line)) {
+    die("OUTPUT TERDETEKSI DARI FILE: ".$file." BARIS: ".$line);
+}
 /* ==============================
    KONFIGURASI DATABASE
 ============================== */
