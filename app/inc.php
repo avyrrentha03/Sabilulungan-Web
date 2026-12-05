@@ -1,31 +1,55 @@
-<?php
 
-if (headers_sent($file, $line)) {
-    die("OUTPUT SEBELUM INC.PHP: ".$file." BARIS ".$line);
+<?php
+/**
+ * SABILULUNGAN
+ * Core Application Configuration
+ * Roles: pengelola, pengrajin, pembeli
+ */
+
+// ==========================================
+// 1. OUTPUT BUFFER
+// ==========================================
+
+if (ob_get_level() === 0) {
+    ob_start();
 }
 
-ob_start();
+// ==========================================
+// 2. DATABASE CONFIGURATION
+// ==========================================
 
 mysqli_report(MYSQLI_REPORT_OFF);
-/* ==============================
-   KONFIGURASI DATABASE
-============================== */
 
-$cfg = require file_exists(__DIR__.'/config.php')
-    ? __DIR__.'/config.php'
-    : __DIR__.'/config.sample.php';
+$cfgFile = file_exists(__DIR__ . '/config.php')
+    ? __DIR__ . '/config.php'
+    : __DIR__ . '/config.sample.php';
+
+if (!file_exists($cfgFile)) {
+    error_log('File konfigurasi database tidak ditemukan.');
+    http_response_code(500);
+    exit('Konfigurasi database tidak ditemukan.');
+}
+
+$cfg = require $cfgFile;
 
 $db = mysqli_init();
+
+if (!$db) {
+    http_response_code(500);
+    exit('Gagal menginisialisasi database.');
+}
+
 $port = (int)($cfg['port'] ?? 3306);
 
-if ($cfg['host'] !== 'localhost') {
-    $ca = file_exists(__DIR__.'/../isrgrootx1.pem')
-        ? __DIR__.'/../isrgrootx1.pem'
+if (($cfg['host'] ?? '') !== 'localhost') {
+
+    $ca = file_exists(__DIR__ . '/../isrgrootx1.pem')
+        ? __DIR__ . '/../isrgrootx1.pem'
         : '/etc/ssl/certs/ca-certificates.crt';
 
     mysqli_ssl_set($db, null, null, $ca, null, null);
 
-    mysqli_real_connect(
+    $connected = mysqli_real_connect(
         $db,
         $cfg['host'],
         $cfg['user'],
@@ -35,8 +59,10 @@ if ($cfg['host'] !== 'localhost') {
         null,
         MYSQLI_CLIENT_SSL
     );
+
 } else {
-    mysqli_real_connect(
+
+    $connected = mysqli_real_connect(
         $db,
         $cfg['host'],
         $cfg['user'],
@@ -46,82 +72,156 @@ if ($cfg['host'] !== 'localhost') {
     );
 }
 
+if (!$connected) {
+    error_log('Database connection failed: ' . mysqli_connect_error());
+    http_response_code(500);
+    exit('Koneksi database gagal. Periksa konfigurasi database.');
+}
+
 $db->set_charset('utf8mb4');
 
 
-/* ==============================
-   FUNGSI DATABASE SESSION
-============================== */
+// ==========================================
+// 3. DATABASE QUERY FUNCTION
+// ==========================================
+
+function q($sql, $params = []) {
+
+    global $db;
+
+    $stmt = $db->prepare($sql);
+
+    if (!$stmt) {
+        error_log('SQL Prepare Error: ' . $db->error);
+        return [];
+    }
+
+    if (!empty($params)) {
+
+        $types = str_repeat('s', count($params));
+
+        $stmt->bind_param($types, ...$params);
+    }
+
+    if (!$stmt->execute()) {
+        error_log('SQL Execute Error: ' . $stmt->error);
+        $stmt->close();
+        return [];
+    }
+
+    $result = $stmt->get_result();
+
+    $data = $result
+        ? $result->fetch_all(MYSQLI_ASSOC)
+        : [];
+
+    $stmt->close();
+
+    return $data;
+}
+
+
+// ==========================================
+// 4. DATABASE SESSION HANDLER
+// ==========================================
 
 class DbSess implements SessionHandlerInterface {
 
-    #[\ReturnTypeWillChange]
-    function open($p, $n) {
+    public function open($path, $name): bool {
         return true;
     }
 
-    #[\ReturnTypeWillChange]
-    function close() {
+    public function close(): bool {
         return true;
     }
 
-    #[\ReturnTypeWillChange]
-    function read($id) {
-        $r = q("SELECT data FROM sesi WHERE id=?", [$id]);
+    public function read($id): string|false {
+
+        $r = q(
+            "SELECT data FROM sesi WHERE id=?",
+            [$id]
+        );
+
         return $r[0]['data'] ?? '';
     }
 
-    #[\ReturnTypeWillChange]
-    function write($id, $d) {
+    public function write($id, $data): bool {
+
         q(
             "REPLACE INTO sesi(id,data,waktu) VALUES(?,?,?)",
-            [$id, $d, time()]
+            [$id, $data, time()]
         );
+
         return true;
     }
 
-    #[\ReturnTypeWillChange]
-    function destroy($id) {
-        q("DELETE FROM sesi WHERE id=?", [$id]);
+    public function destroy($id): bool {
+
+        q(
+            "DELETE FROM sesi WHERE id=?",
+            [$id]
+        );
+
         return true;
     }
 
-    #[\ReturnTypeWillChange]
-    function gc($m) {
-        q("DELETE FROM sesi WHERE waktu<?", [time() - $m]);
+    public function gc($maxLifetime): int|false {
+
+        q(
+            "DELETE FROM sesi WHERE waktu<?",
+            [time() - $maxLifetime]
+        );
+
         return 1;
     }
 }
 
 
-/* ==============================
-   MULAI SESSION
-============================== */
+// ==========================================
+// 5. SESSION CONFIGURATION
+// ==========================================
 
 if (session_status() === PHP_SESSION_NONE) {
-
-    try {
-        $db->query("SELECT 1 FROM sesi LIMIT 1");
-        session_set_save_handler(new DbSess(), true);
-    } catch (Throwable $e) {
-        error_log("Session handler error: ".$e->getMessage());
-    }
 
     session_set_cookie_params([
         'httponly' => true,
         'samesite' => 'Lax',
         'secure' => (
+            (!empty($_SERVER['HTTPS']) &&
+             $_SERVER['HTTPS'] !== 'off') ||
             ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https'
-        )
+        ),
+        'path' => '/'
     ]);
 
-    session_start();
+    try {
+
+        $db->query("SELECT 1 FROM sesi LIMIT 1");
+
+        session_set_save_handler(
+            new DbSess(),
+            true
+        );
+
+    } catch (Throwable $e) {
+
+        error_log(
+            'Session Handler Error: ' . $e->getMessage()
+        );
+
+    }
+
+    if (!session_start()) {
+        error_log('Session gagal dimulai.');
+        http_response_code(500);
+        exit('Session gagal dimulai.');
+    }
 }
 
 
-/* ==============================
-   STATUS PESANAN DAN PRODUKSI
-============================== */
+// ==========================================
+// 6. STATUS PESANAN
+// ==========================================
 
 const S = [
     'Menunggu Konfirmasi',
@@ -130,6 +230,11 @@ const S = [
     'Selesai',
     'Dibatalkan'
 ];
+
+
+// ==========================================
+// 7. TAHAP PRODUKSI
+// ==========================================
 
 const T = [
     'Persiapan Benang',
@@ -140,84 +245,105 @@ const T = [
 ];
 
 
-/* ==============================
-   FUNGSI UMUM
-============================== */
+// ==========================================
+// 8. GENERAL FUNCTIONS
+// ==========================================
 
-function q($s, $p = []) {
-    global $db;
+function h($value) {
 
-    $st = $db->prepare($s);
-
-    if ($p) {
-        $st->bind_param(
-            str_repeat('s', count($p)),
-            ...$p
-        );
-    }
-
-    $st->execute();
-    $r = $st->get_result();
-
-    return $r ? $r->fetch_all(MYSQLI_ASSOC) : [];
+    return htmlspecialchars(
+        (string)$value,
+        ENT_QUOTES,
+        'UTF-8'
+    );
 }
 
-function h($v) {
-    return htmlspecialchars((string)$v);
+
+function rp($number) {
+
+    return 'Rp ' . number_format(
+        (int)$number,
+        0,
+        ',',
+        '.'
+    );
 }
 
-function rp($n) {
-    return 'Rp '.number_format((int)$n, 0, ',', '.');
+
+function no($id) {
+
+    return 'SBL-' . str_pad(
+        $id,
+        4,
+        '0',
+        STR_PAD_LEFT
+    );
 }
 
-function no($i) {
-    return 'SBL-'.str_pad($i, 4, '0', STR_PAD_LEFT);
+
+function tel($number) {
+
+    return preg_replace(
+        '/\D/',
+        '',
+        (string)$number
+    );
 }
 
-function tel($s) {
-    return preg_replace('/\D/', '', (string)$s);
-}
 
-function go($u) {
-    header("Location: $u");
+function go($url) {
+
+    header('Location: ' . $url);
     exit;
 }
 
-function flash($m, $t = 'success') {
-    $_SESSION['f'] = [$m, $t];
+
+function flash($message, $type = 'success') {
+
+    $_SESSION['f'] = [
+        $message,
+        $type
+    ];
 }
 
 
-/* ==============================
-   HAK AKSES PENGGUNA
-   ROLE:
-   - pengelola
-   - pengrajin
-   - pembeli
-============================== */
+// ==========================================
+// 9. USER ACCESS CONTROL
+// ==========================================
 
-function need($r) {
-    $r = (array)$r;
+function need($roles) {
+
+    $roles = (array)$roles;
 
     if (empty($_SESSION['u'])) {
-        go(
-            'login.php?peran='.
-            ($r[0] == 'pengelola' ? 'admin' : $r[0])
-        );
+
+        $role = $roles[0] ?? '';
+
+        $page = $role === 'pengelola'
+            ? 'admin'
+            : $role;
+
+        go('login.php?peran=' . urlencode($page));
     }
 
-    if (!in_array($_SESSION['u']['role'], $r)) {
+    if (!in_array(
+        $_SESSION['u']['role'],
+        $roles,
+        true
+    )) {
+
         go('index.php');
     }
 }
 
 
-/* ==============================
-   BADGE STATUS PESANAN
-============================== */
+// ==========================================
+// 10. ORDER STATUS BADGE
+// ==========================================
 
-function bd($s) {
-    $c = [
+function bd($status) {
+
+    $colors = [
         'Menunggu Konfirmasi' => 'warn',
         'Desain' => 'info',
         'Produksi' => 'info',
@@ -225,40 +351,74 @@ function bd($s) {
         'Dibatalkan' => 'bad'
     ];
 
-    return "<span class='st ".($c[$s] ?? '')."'>".
-        h($s).
+    $color = $colors[$status] ?? '';
+
+    return "<span class='st " . $color . "'>" .
+        h($status) .
         "</span>";
 }
 
 
-/* ==============================
-   UPLOAD BERKAS
-============================== */
+// ==========================================
+// 11. FILE UPLOAD
+// ==========================================
 
-function up($f) {
+function up($field) {
 
-    if (empty($_FILES[$f]['name'])) {
+    if (
+        empty($_FILES[$field]) ||
+        empty($_FILES[$field]['name'])
+    ) {
         return null;
     }
 
-    $e = strtolower(
-        pathinfo($_FILES[$f]['name'], PATHINFO_EXTENSION)
+    $file = $_FILES[$field];
+
+    if ($file['error'] !== UPLOAD_ERR_OK) {
+        return false;
+    }
+
+    $extension = strtolower(
+        pathinfo(
+            $file['name'],
+            PATHINFO_EXTENSION
+        )
     );
 
-    $t = $_FILES[$f]['tmp_name'];
+    $allowed = [
+        'jpg',
+        'jpeg',
+        'png',
+        'pdf'
+    ];
 
     if (
-        !in_array($e, ['jpg', 'jpeg', 'png', 'pdf']) ||
-        $_FILES[$f]['size'] > 2097152 ||
-        $_FILES[$f]['error']
+        !in_array($extension, $allowed, true) ||
+        $file['size'] > 2097152
     ) {
         return false;
     }
 
-    if (class_exists('finfo') &&
+    $tmp = $file['tmp_name'];
+
+    if (!is_uploaded_file($tmp)) {
+        return false;
+    }
+
+    $mime = (new finfo(FILEINFO_MIME_TYPE))->file($tmp);
+
+    $validMime = [
+        'jpg' => ['image/jpeg'],
+        'jpeg' => ['image/jpeg'],
+        'png' => ['image/png'],
+        'pdf' => ['application/pdf']
+    ];
+
+    if (
         !in_array(
-            (new finfo(FILEINFO_MIME_TYPE))->file($t),
-            ['image/jpeg', 'image/png', 'application/pdf']
+            $mime,
+            $validMime[$extension],
+            true
         )
     ) {
         return false;
@@ -266,63 +426,199 @@ function up($f) {
 
     global $db;
 
-    q(
-        "INSERT INTO berkas(ekstensi,data) VALUES(?,?)",
-        [$e, file_get_contents($t)]
+    $data = file_get_contents($tmp);
+
+    $stmt = $db->prepare(
+        "INSERT INTO berkas(ekstensi,data) VALUES(?,?)"
     );
 
-    return (string)$db->insert_id;
+    if (!$stmt) {
+        error_log('Upload SQL Error: ' . $db->error);
+        return false;
+    }
+
+    $stmt->bind_param(
+        'ss',
+        $extension,
+        $data
+    );
+
+    if (!$stmt->execute()) {
+        error_log('Upload Error: ' . $stmt->error);
+        $stmt->close();
+        return false;
+    }
+
+    $id = (string)$db->insert_id;
+
+    $stmt->close();
+
+    return $id;
 }
 
 
-/* ==============================
-   CSS APLIKASI
-============================== */
+// ==========================================
+// 12. APPLICATION CSS
+// ==========================================
 
 function css() {
-    return "body{background:#f4f6f8;font-family:system-ui,sans-serif}
-.wrap{display:flex;min-height:100vh}
-.sb{width:230px;background:#fff;padding:20px 14px;box-shadow:2px 0 12px #0001}
-.logo{font-weight:800;color:#0ca678;font-size:1.15rem;margin-bottom:24px}
-.mi{display:block;padding:10px 14px;border-radius:10px;color:#333;text-decoration:none;margin-bottom:6px}
-.mi.on{background:#12d18e;color:#fff;font-weight:600}
-.mi:hover:not(.on){background:#e6fcf5}
-.main{flex:1;padding:22px;min-width:0}
-.bar{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px}
-.card2{background:#fff;border-radius:16px;padding:18px;box-shadow:0 2px 14px #0001;margin-bottom:18px}
-.sc{border-radius:14px;padding:16px;box-shadow:0 3px 6px #0002;height:100%}
-.sc b{font-size:1.7rem;display:block}
-.st{font-weight:600;font-size:.85rem}
-.st.ok{color:#12b886}
-.st.warn{color:#f59f00}
-.st.info{color:#4263eb}
-.st.bad{color:#e03131}
-.hero{border-radius:18px;padding:28px;color:#fff;background:linear-gradient(135deg,#7048e8,#4dabf7);margin-bottom:18px}
-.pc{border-radius:16px;overflow:hidden;background:#fff;box-shadow:0 2px 14px #0001;height:100%;display:flex;flex-direction:column}
-.pi{height:130px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;padding:10px;text-align:center;background-size:cover}
-.btn-g{background:#12d18e;color:#fff;border:0}
-.btn-g:hover{background:#0ca678;color:#fff}
-@media(max-width:768px){
-.wrap{flex-direction:column}
-.sb{width:100%}
+
+    return "
+    body{
+        background:#f4f6f8;
+        font-family:system-ui,sans-serif
+    }
+
+    .wrap{
+        display:flex;
+        min-height:100vh
+    }
+
+    .sb{
+        width:230px;
+        background:#fff;
+        padding:20px 14px;
+        box-shadow:2px 0 12px #0001
+    }
+
+    .logo{
+        font-weight:800;
+        color:#0ca678;
+        font-size:1.15rem;
+        margin-bottom:24px
+    }
+
+    .mi{
+        display:block;
+        padding:10px 14px;
+        border-radius:10px;
+        color:#333;
+        text-decoration:none;
+        margin-bottom:6px
+    }
+
+    .mi.on{
+        background:#12d18e;
+        color:#fff;
+        font-weight:600
+    }
+
+    .mi:hover:not(.on){
+        background:#e6fcf5
+    }
+
+    .main{
+        flex:1;
+        padding:22px;
+        min-width:0
+    }
+
+    .bar{
+        display:flex;
+        justify-content:space-between;
+        align-items:center;
+        margin-bottom:18px
+    }
+
+    .card2{
+        background:#fff;
+        border-radius:16px;
+        padding:18px;
+        box-shadow:0 2px 14px #0001;
+        margin-bottom:18px
+    }
+
+    .sc{
+        border-radius:14px;
+        padding:16px;
+        box-shadow:0 3px 6px #0002;
+        height:100%
+    }
+
+    .sc b{
+        font-size:1.7rem;
+        display:block
+    }
+
+    .st{
+        font-weight:600;
+        font-size:.85rem
+    }
+
+    .st.ok{color:#12b886}
+    .st.warn{color:#f59f00}
+    .st.info{color:#4263eb}
+    .st.bad{color:#e03131}
+
+    .hero{
+        border-radius:18px;
+        padding:28px;
+        color:#fff;
+        background:linear-gradient(135deg,#7048e8,#4dabf7);
+        margin-bottom:18px
+    }
+
+    .pc{
+        border-radius:16px;
+        overflow:hidden;
+        background:#fff;
+        box-shadow:0 2px 14px #0001;
+        height:100%;
+        display:flex;
+        flex-direction:column
+    }
+
+    .pi{
+        height:130px;
+        display:flex;
+        align-items:center;
+        justify-content:center;
+        color:#fff;
+        font-weight:700;
+        padding:10px;
+        text-align:center;
+        background-size:cover
+    }
+
+    .btn-g{
+        background:#12d18e;
+        color:#fff;
+        border:0
+    }
+
+    .btn-g:hover{
+        background:#0ca678;
+        color:#fff
+    }
+
+    @media(max-width:768px){
+        .wrap{flex-direction:column}
+        .sb{width:100%}
+    }
+
+    @media print{
+        .sb,.np{display:none!important}
+        .main{padding:0}
+        body{background:#fff}
+    }
+    ";
 }
-@media print{
-.sb,.np{display:none!important}
-.main{padding:0}
-body{background:#fff}
-}";
-}
 
 
-/* ==============================
-   TAMPILAN DASHBOARD
-============================== */
+// ==========================================
+// 13. DASHBOARD NAVIGATION
+// ==========================================
 
-function top($t) {
+function top($title) {
 
-    $u = $_SESSION['u'];
+    $u = $_SESSION['u'] ?? null;
 
-    $m = [
+    if (!$u) {
+        go('index.php');
+    }
+
+    $menus = [
+
         'pengelola' => [
             'dashboard.php' => 'Dashboard',
             'pesanan.php' => 'Data Pesanan',
@@ -334,80 +630,95 @@ function top($t) {
         'pengrajin' => [
             'produksi.php' => 'Pesanan Produksi'
         ]
-    ][$u['role']] ?? [];
 
-    $c = basename(
+    ];
+
+    $menu = $menus[$u['role']] ?? [];
+
+    $current = basename(
         parse_url(
             $_SERVER['REQUEST_URI'] ?? '',
             PHP_URL_PATH
         )
     );
 
-    $c = $c === '' ? 'index.php' : (
-        strpos($c, '.') === false ? $c.'.php' : $c
-    );
-
-    echo "<!doctype html>
-    <html lang=id>
-    <head>
-    <meta charset=utf-8>
-    <meta name=viewport content='width=device-width,initial-scale=1'>
-    <title>".h($t)." - Sabilulungan</title>
-    <link href='https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css' rel=stylesheet>
-    <style>".css()."</style>
-    </head>
-    <body>
-    <div class=wrap>
-    <div class=sb>
-    <div class=logo>🧵 Sabilulungan</div>";
-
-    foreach ($m as $f => $l) {
-        echo "<a href='$f' class='mi".
-            ($f == $c ? ' on' : '').
-            "'>".h($l)."</a>";
+    if ($current === '') {
+        $current = 'index.php';
     }
 
-    echo "<a href=logout.php class='mi text-danger mt-4'>Keluar</a>
+    echo "<!doctype html>
+    <html lang='id'>
+    <head>
+        <meta charset='utf-8'>
+        <meta name='viewport' content='width=device-width,initial-scale=1'>
+        <title>" . h($title) . " - Sabilulungan</title>
+        <link href='https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css' rel='stylesheet'>
+        <style>" . css() . "</style>
+    </head>
+    <body>
+    <div class='wrap'>
+    <div class='sb'>
+        <div class='logo'>🧵 Sabilulungan</div>";
+
+    foreach ($menu as $file => $label) {
+
+        echo "<a href='" . h($file) . "' class='mi" .
+            ($file === $current ? ' on' : '') .
+            "'>" . h($label) . "</a>";
+    }
+
+    echo "
+        <a href='logout.php' class='mi text-danger mt-4'>Keluar</a>
     </div>
-    <div class=main>
-    <div class=bar>
-    <h4 class=m-0>".h($t)."</h4>
-    <div class=text-end>
-    <b>".h($u['nama'])."</b><br>
-    <small class=text-muted>".
-    (
-        [
-            'pengelola' => 'Pemilik / Pengelola',
-            'pengrajin' => 'Pengrajin'
-        ][$u['role']] ?? ''
-    ).
-    "</small>
-    </div>
-    </div>";
+
+    <div class='main'>
+        <div class='bar'>
+            <h4 class='m-0'>" . h($title) . "</h4>
+
+            <div class='text-end'>
+                <b>" . h($u['nama']) . "</b><br>
+                <small class='text-muted'>" .
+                    (
+                        [
+                            'pengelola' => 'Pemilik / Pengelola',
+                            'pengrajin' => 'Pengrajin'
+                        ][$u['role']] ?? ''
+                    ) .
+                "</small>
+            </div>
+        </div>";
 
     if (isset($_SESSION['f'])) {
-        [$m, $k] = $_SESSION['f'];
+
+        [$message, $type] = $_SESSION['f'];
+
         unset($_SESSION['f']);
 
-        echo "<div class='alert alert-$k'>".
-            h($m).
+        echo "<div class='alert alert-" .
+            h($type) . "'>" .
+            h($message) .
             "</div>";
     }
 }
 
 
-/* ==============================
-   AKHIR DASHBOARD
-============================== */
+// ==========================================
+// 14. DASHBOARD FOOTER
+// ==========================================
 
 function bot() {
-    echo "</div></div></body></html>";
+
+    echo "
+    </div>
+    </div>
+    </body>
+    </html>";
 }
 
 
-/* ==============================
-   FLASH MESSAGE
-============================== */
+// ==========================================
+// 15. FLASH MESSAGE
+// ==========================================
 
 function fl() {
 
@@ -415,70 +726,88 @@ function fl() {
         return '';
     }
 
-    [$m, $k] = $_SESSION['f'];
+    [$message, $type] = $_SESSION['f'];
+
     unset($_SESSION['f']);
 
-    return "<div class='alert alert-$k'>".
-        h($m).
+    return "<div class='alert alert-" .
+        h($type) . "'>" .
+        h($message) .
         "</div>";
 }
 
 
-/* ==============================
-   TAMPILAN PUBLIK
-============================== */
+// ==========================================
+// 16. PUBLIC NAVIGATION
+// ==========================================
 
-function pub($t) {
+function pub($title) {
 
     $u = $_SESSION['u'] ?? null;
 
-    $r = !$u
-        ? "<a class='nav-link fw-bold' href=index.php>Masuk</a>"
+    if (!$u) {
 
-        : (
-            $u['role'] == 'pembeli'
+        $links = "
+        <a class='nav-link fw-bold' href='index.php'>Masuk</a>";
 
-            ? "<a class=nav-link href=katalog.php>Katalog</a>
-               <a class=nav-link href=custom.php>Desain Custom</a>
-               <a class=nav-link href=pesanan_saya.php>Pesanan Saya</a>
-               <a class='nav-link text-danger' href=logout.php>Keluar</a>"
+    } elseif ($u['role'] === 'pembeli') {
 
-            : "<a class=nav-link href=index.php>Panel Staf</a>
-               <a class='nav-link text-danger' href=logout.php>Keluar</a>"
-        );
+        $links = "
+        <a class='nav-link' href='katalog.php'>Katalog</a>
+        <a class='nav-link' href='custom.php'>Desain Custom</a>
+        <a class='nav-link' href='pesanan_saya.php'>Pesanan Saya</a>
+        <a class='nav-link text-danger' href='logout.php'>Keluar</a>";
 
-    echo "<!doctype html>
-    <html lang=id>
+    } else {
+
+        $links = "
+        <a class='nav-link' href='index.php'>Panel Staf</a>
+        <a class='nav-link text-danger' href='logout.php'>Keluar</a>";
+    }
+
+    echo "
+    <!doctype html>
+    <html lang='id'>
     <head>
-    <meta charset=utf-8>
-    <meta name=viewport content='width=device-width,initial-scale=1'>
-    <title>".h($t)." - Sabilulungan</title>
-    <link href='https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css' rel=stylesheet>
-    <style>".css()."</style>
+        <meta charset='utf-8'>
+        <meta name='viewport' content='width=device-width,initial-scale=1'>
+        <title>" . h($title) . " - Sabilulungan</title>
+        <link href='https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css' rel='stylesheet'>
+        <style>" . css() . "</style>
     </head>
     <body>
+
     <nav class='navbar navbar-expand bg-white shadow-sm mb-4'>
-    <div class=container>
-    <a class='navbar-brand logo m-0' href=index.php>🧵 Sabilulungan</a>
-    <div class='navbar-nav ms-auto'>".$r."</div>
-    </div>
+        <div class='container'>
+            <a class='navbar-brand logo m-0' href='index.php'>
+                🧵 Sabilulungan
+            </a>
+
+            <div class='navbar-nav ms-auto'>
+                " . $links . "
+            </div>
+        </div>
     </nav>
-    <div class=container>
-    <h4 class=mb-3>".h($t)."</h4>".
-    fl();
+
+    <div class='container'>
+        <h4 class='mb-3'>" . h($title) . "</h4>" .
+        fl();
 }
 
 
-/* ==============================
-   AKHIR TAMPILAN PUBLIK
-============================== */
+// ==========================================
+// 17. PUBLIC FOOTER
+// ==========================================
 
 function pubbot() {
 
-    echo "</div>
+    echo "
+    </div>
+
     <footer class='text-center text-muted small py-4'>
-    Rumah Tenun Sutra Sabilulungan
+        Rumah Tenun Sutra Sabilulungan
     </footer>
+
     </body>
     </html>";
 }
